@@ -110,17 +110,22 @@ The same profile supports constant `MISTRAL_DDROUT` clock forwarding on
 AD20 with a declared supported load. It models both pad edges independently:
 `DDR_HIGH=1` makes the pad rise on the fabric rising edge; `DDR_HIGH=0` makes
 it rise on the fabric falling edge. Maximum mux-ingress-to-pad delays are
-5.400ns for fabric rising launches and 5.380ns for falling launches, with
-conservative zero early bounds. The native clock route is separate. The
-profile also enforces the primitive clock period/pulse requirements.
+5.400ns for fabric rising launches and 5.380ns for falling launches (from the
+30pF slow-corner reference). Minimum mux-ingress-to-pad delays use an explicit
+1.840ns early bound for both launch edges, derived from the 0pF fast-corner
+reference minima (2049/2045ps) less a 10% guardband (rounded down to 10ps) so
+it remains below every observed fast-corner delay across 0..30pF. The native
+clock route is separate. The profile also enforces the primitive clock
+period/pulse requirements.
 
 These arcs allow output delay constraints and pad-edge timing reports; they
 do not automatically create an SDC generated clock on the output pad. SDRAM
 budgets referenced to the fabric clock must include the actual forwarded
-clock route, mux/pad latency and board propagation exactly once. A zero early
-bound is conservative and may prevent closure where a correlated corner
-model would pass. Clock waveform requirements at the memory chip remain a
-separate board-level check.
+clock route, mux/pad latency and board propagation exactly once. Because
+nextpnr's analogue routing model is slow-corner only, pairing this fast-corner
+early clock bound with slow-corner data makes hold checkable without certifying
+correlated four-corner fast-corner hold. Clock waveform requirements at the
+memory chip remain a separate board-level check.
 
 Mixed registered/combinational data and OE, fabric-data DDR output, other pins/devices/electrical settings and nondefault delay chains
 have no complete pad model and reject external constraints.

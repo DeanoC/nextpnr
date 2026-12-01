@@ -237,6 +237,27 @@ negative cases cover modified delays, nodes, transitions and missing edges.
 
 Only constant forwarders at AD20 are enabled in the explicit reference
 profile. Both pad phases and their native clock routes remain visible to STA.
+Late bounds remain 5.400 ns (rising launch) and 5.380 ns (falling launch),
+outward-rounded from the 30 pF slow-corner maxima (5391 / 5372 ps) so every
+declared load in 0–30 pF is bounded above.
+
+For early arrival, lighter load makes the pad switch faster: at 0 pF
+(`ramtest-pad-reference0.json`), `MIN_fast_1100mv_-40c` reaches 2049 ps
+(rising launch) and 2045 ps (falling launch) on AD20, 558 ps earlier than the
+30 pF minima in `clock-forward-reference30.json` (2607 / 2603 ps). Rather than
+promoting the fastest observed fit to a guaranteed silicon minimum, the backend
+uses **1840 ps** for both launch edges — a 10% guardband (209 / 205 ps below
+the 0 pF fast-corner minima, and 767 / 763 ps below the 30 pF minima, rounded
+down to 10 ps) covering supply-voltage tolerance, jitter/OCV, and unmodeled fit
+variation across the full 0–30 pF load range. `IoDelayTest` in
+`mistral/tests/io_delay.cc` audits both early and late bounds against
+`clock-forward-reference30.json` and `ramtest-pad-reference0.json`, including
+negative cases that reject modified references.
+
+This bound makes read hold checkable, but it does **not** certify fast-corner
+hold: nextpnr's analogue routing model is the slow corner only, so pairing a
+fast-corner early clock bound with slow-corner data is not a correlated
+four-corner check. Correlated per-corner checks remain a separate job.
 This does not create a generated clock on the output pin or certify the SDRAM
 chip's clock waveform. See `../registered-pad/check_clock.py` for native
 normal/inverted forwarding, primitive guards and checkpoint replay.

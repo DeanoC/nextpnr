@@ -21,6 +21,8 @@ def check(evidence):
         else:
             raise AssertionError('Accepted missing explicit rise transition coverage')
     if set(evidence['variants']) == {'ddr-output-data'} or evidence.get('forwarded_clock_polarities'):
+        assert result['bounds']['write_ddr_low_early']['minimum']['clock_edge'] == 'F'
+        assert result['bounds']['write_ddr_high_early']['minimum']['clock_edge'] == 'R'
         assert result['bounds']['write_ddr_low_late']['maximum']['clock_edge'] == 'F'
         assert result['bounds']['write_ddr_high_late']['maximum']['clock_edge'] == 'R'
         data = next(iter(evidence['variants'].values()))

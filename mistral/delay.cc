@@ -629,13 +629,29 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
         // varying-data AD20 mux envelope. Its muxsel and register clock pins
         // share identical routing prefixes at every checked corner/edge;
         // check_mux_clock_frame.py audits that reference frame explicitly.
+        //
+        // Late bounds use the 30 pF slow-corner maxima from
+        // clock-forward-reference30.json (5391 / 5372 ps), rounded outward to
+        // 10 ps (5400 / 5380 ps), covering every declared load in 0..30 pF.
+        //
+        // Early bounds must cover the lightest supported load (0 pF, where the
+        // pad switches fastest): ramtest-pad-reference0.json observes
+        // MIN_fast_1100mv_-40c minima of 2049 ps (rising) and 2045 ps (falling)
+        // on AD20, 558 ps earlier than the 30 pF clock-forward-reference30.json
+        // minima (2607 / 2603 ps). Subtract a 10% guardband (~205 ps, rounded
+        // down to 10 ps -> 1840 ps) below the 0 pF fast-corner minimum to cover
+        // supply-voltage tolerance, jitter/OCV, and unmodeled fit variation
+        // without promoting the fastest observed fit to a guaranteed silicon
+        // minimum. Note: nextpnr's analogue routing model is slow-corner only,
+        // so this makes read hold checkable without certifying correlated
+        // four-corner fast-corner hold.
         const bool high = cell->params.at(id_DDR_HIGH).as_int64() != 0;
         timing.clock_port = id_CLK;
         timing.edge = RISING_EDGE;
-        timing.clockToQ = DelayQuad(0, 5400);
+        timing.clockToQ = DelayQuad(1840, 5400);
         RegisteredIoTiming rising{high ? id("rise") : id("fall"), timing};
         timing.edge = FALLING_EDGE;
-        timing.clockToQ = DelayQuad(0, 5380);
+        timing.clockToQ = DelayQuad(1840, 5380);
         return {rising, {high ? id("fall") : id("rise"), timing}};
     }
     // Outward-rounded complete pad envelopes from input-zero-reference30.json.
