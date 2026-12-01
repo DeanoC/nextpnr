@@ -29,7 +29,7 @@ function run_tests {
     ./build/nextpnr-mistral-test --gtest_filter='LabPinmapTest.RoutedBufferCacheRefreshPreservesGraphAndRestoresNativeLegality:LutBranchBudget.ExpiryAfterBestCandidateRestoresOriginalState:RoutedPlacement.PostRouteLutReceiptRejectsUndeclaredCellsClocksAndRegisters:RoutedPlacement.StalePlanCannotMoveTheFreshPlacement:RoutedPlacementRoutes.*'
     ./build/nextpnr-mistral-test --gtest_filter='HpsInterrupts.*:HpsClocksResets.*:HpsLwBridge.*:HpsBridgePortSize.*:HpsFabricBels.*:HpsTieOffs.*:FfCoreTimingTest.*:LutInputDelayTest.FfSynchronousClearReference*:GpioCoreTimingTest.*:LutCoreTimingTest.*:CriticalCohort.MeasuredModelBindsLutReferenceModeAndData'
     ./build/nextpnr-mistral-test --gtest_filter='LutRouteMinimum.*:LutRouteMinimumTest.*:CriticalCohort.MeasuredModelBindsLutRouteMinimumModeAndData'
-    ./build/nextpnr-mistral-test --gtest_filter='IoDelayTest.RoutedRangesDoNotDependOnExternalIoConstraints:IoDelayTest.RoutedRangesAffectSkewAwareClockRoutes:IoDelayTest.ClockEdgeRanges*:CriticalCohort.MeasuredModelPreservesRoutedRangesAndRejectsDifferentRangeMode'
+    ./build/nextpnr-mistral-test --gtest_filter='IoDelayTest.NativeClockForwarding*:IoDelayTest.RoutedRangesDoNotDependOnExternalIoConstraints:IoDelayTest.RoutedRangesAffectSkewAwareClockRoutes:IoDelayTest.ClockEdgeRanges*:CriticalCohort.MeasuredModelPreservesRoutedRangesAndRejectsDifferentRangeMode'
     python3 mistral/tests/router2_profile.py --nextpnr build/nextpnr-mistral --output build/router2-profile
     python3 mistral/tests/router2_undriven.py --nextpnr build/nextpnr-mistral --output build/router2-undriven
     python3 mistral/tests/pad_clock.py

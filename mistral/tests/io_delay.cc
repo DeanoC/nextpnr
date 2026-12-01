@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <sstream>
 #include "gtest/gtest.h"
@@ -1102,6 +1104,152 @@ TEST_F(IoDelayTest, NativeClockForwardingPreservesPadPolarityAndBothLaunchPhases
     output->disconnectPort(id_D_H); output->ports.erase(id_D_H);
     output->params.erase(id_DDR_HIGH);
     EXPECT_TRUE(ctx->getRegisteredIoTiming(output, id_PAD, false).empty());
+}
+
+TEST_F(IoDelayTest, NativeClockForwardingReferenceAuditCoversEarlyAndLateBounds)
+{
+    static_cast<IoBoundaryTestContext *>(ctx.get())->native_models = true;
+    output->disconnectPort(id_I); output->ports.erase(id_I);
+    output->type = id_MISTRAL_DDROUT;
+    output->addInput(id_CLK); output->connectPort(id_CLK, clock);
+    output->attrs[id_LOC] = std::string("PIN_AD20");
+    output->attrs[ctx->id("NEXTPNR_GPIO_TIMING_PROFILE")] = std::string("QUARTUS_17_0_2_RAMTEST");
+    output->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string("30P");
+    ctx->bindBel(ctx->get_io_pin_bel(ctx->cyclonev->pin_find_name("AD20")), output, STRENGTH_LOCKED);
+
+    auto load_reference = [](const char *filename) {
+        const auto path = std::filesystem::path(__FILE__).parent_path() / "gpio-timing" / filename;
+        std::ifstream stream(path);
+        EXPECT_TRUE(stream.good()) << path;
+        std::stringstream buffer;
+        buffer << stream.rdbuf();
+        std::string error;
+        auto parsed = json11::Json::parse(buffer.str(), error);
+        EXPECT_TRUE(error.empty()) << error;
+        return parsed;
+    };
+
+    auto audit_reference = [](const json11::Json &ref, const std::vector<RegisteredIoTiming> &models,
+                              bool check_late) -> std::string {
+        const auto &bounds = ref["bounds"];
+        if (!bounds.is_object())
+            return "missing bounds object";
+        if (models.size() != 2u)
+            return "expected two launch phases";
+        for (const auto &model : models) {
+            const bool rising = model.clocking.edge == RISING_EDGE;
+            const std::string early_key = rising ? "write_ddr_high_early" : "write_ddr_low_early";
+            const std::string late_key = rising ? "write_ddr_high_late" : "write_ddr_low_late";
+            const std::string want_edge = rising ? "R" : "F";
+            const auto &early = bounds[early_key]["minimum"];
+            if (!early.is_object() || !early["value_ps"].is_number() ||
+                early["clock_edge"].string_value() != want_edge)
+                return "missing or invalid early bound for " + early_key;
+            const double early_min_ps = early["value_ps"].number_value();
+            if (model.clocking.clockToQ.minDelay() <= 0 ||
+                double(model.clocking.clockToQ.minDelay()) > early_min_ps)
+                return "early bound exceeds reference minimum for " + early_key;
+            if (check_late) {
+                const auto &late = bounds[late_key]["maximum"];
+                if (!late.is_object() || !late["value_ps"].is_number() ||
+                    late["clock_edge"].string_value() != want_edge)
+                    return "missing or invalid late bound for " + late_key;
+                const double late_max_ps = late["value_ps"].number_value();
+                if (double(model.clocking.clockToQ.maxDelay()) < late_max_ps)
+                    return "late bound below reference maximum for " + late_key;
+            }
+        }
+        return {};
+    };
+
+    const auto ref30 = load_reference("clock-forward-reference30.json");
+    const auto ref0 = load_reference("ramtest-pad-reference0.json");
+
+    for (bool normal : {true, false}) {
+        output->params[id_DDR_HIGH] = int(normal);
+        for (const char *load : {"0", "30P"}) {
+            output->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string(load);
+            const auto models = ctx->getRegisteredIoTiming(output, id_PAD, false);
+            ASSERT_EQ(models.size(), 2u);
+            EXPECT_EQ(models[0].clocking.clockToQ.minDelay(), 1840);
+            EXPECT_EQ(models[0].clocking.clockToQ.maxDelay(), 5400);
+            EXPECT_EQ(models[1].clocking.clockToQ.minDelay(), 1840);
+            EXPECT_EQ(models[1].clocking.clockToQ.maxDelay(), 5380);
+            EXPECT_EQ(audit_reference(ref30, models, true), "");
+            EXPECT_EQ(audit_reference(ref0, models, false), "");
+            // Confirm at least 200 ps guardband below the 0 pF fast-corner minima.
+            EXPECT_LE(models[0].clocking.clockToQ.minDelay() + 200,
+                      int(ref0["bounds"]["write_ddr_high_early"]["minimum"]["value_ps"].number_value()));
+            EXPECT_LE(models[1].clocking.clockToQ.minDelay() + 200,
+                      int(ref0["bounds"]["write_ddr_low_early"]["minimum"]["value_ps"].number_value()));
+        }
+        // Hold checks in STA must observe the nonzero early bound (1840 ps) on both phases, not 0.
+        const auto models = ctx->getRegisteredIoTiming(output, id_PAD, false);
+        auto check_hold = [&](const char *min_ns, delay_t expected_rise_hold, delay_t expected_fall_hold) {
+            sdc(std::string("set_output_delay -clock memory -min ") + min_ns + " [get_ports dout]\n"
+                "set_output_delay -clock memory -max 1.0 [get_ports dout]\n");
+            TimingAnalyser timing(ctx.get()); timing.setup(false, false, true);
+            EXPECT_EQ(timing.get_timing_result().clock_hold_slack.at(clock->name), expected_rise_hold);
+
+            // Positive holds are omitted from min_delay_violations. Move the
+            // minimum constraint far enough to report both registered-IO
+            // endpoints, then restore that known constraint shift below.
+            const char *probe_min_ns = "-7.0";
+            const delay_t restore_margin = ctx->getDelayFromNS(std::stof(min_ns) - std::stof(probe_min_ns));
+            sdc(std::string("set_output_delay -clock memory -min ") + probe_min_ns + " [get_ports dout]\n"
+                "set_output_delay -clock memory -max 1.0 [get_ports dout]\n");
+            TimingAnalyser hold_paths(ctx.get()); hold_paths.setup(false, false, true);
+            for (const auto &model : models) {
+                const auto key = CellPortKey(output->name, ctx->id(std::string("PAD$timing$write$") +
+                                                                   model.name.str(ctx.get()) + "$external"));
+                const auto &paths = hold_paths.get_timing_result().min_delay_violations;
+                auto path = std::find_if(paths.begin(), paths.end(), [&](const CriticalPath &candidate) {
+                    return candidate.clock_pair.start.edge == model.clocking.edge && !candidate.segments.empty() &&
+                           candidate.segments.back().to == std::make_pair(key.cell, key.port);
+                });
+                ASSERT_NE(path, paths.end());
+                ASSERT_EQ(path->segments.back().type, CriticalPath::Segment::Type::HOLD);
+                delay_t reported_hold = 0;
+                for (const auto &segment : path->segments)
+                    reported_hold += segment.delay;
+                EXPECT_EQ(reported_hold + restore_margin,
+                          model.clocking.edge == RISING_EDGE ? expected_rise_hold : expected_fall_hold);
+            }
+        };
+        check_hold("-1.5", 340, 5340);
+        check_hold("-2.0", -160, 4840);
+    }
+
+    // Negative cases: modified references violating early/late bounds or edge metadata must reject.
+    output->params[id_DDR_HIGH] = 0;
+    const auto models = ctx->getRegisteredIoTiming(output, id_PAD, false);
+    auto mutate_bound = [&](const json11::Json &base, const char *key, const char *extremum,
+                            const char *field, const json11::Json &value) {
+        auto root = base.object_items();
+        auto bounds = root["bounds"].object_items();
+        auto entry = bounds[key].object_items();
+        auto ext = entry[extremum].object_items();
+        ext[field] = value;
+        entry[extremum] = ext;
+        bounds[key] = entry;
+        root["bounds"] = bounds;
+        return json11::Json(root);
+    };
+    EXPECT_FALSE(audit_reference(mutate_bound(ref30, "write_ddr_high_early", "minimum", "value_ps", 1839.0),
+                                 models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(ref30, "write_ddr_low_early", "minimum", "value_ps", 1839.0),
+                                 models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(ref30, "write_ddr_high_late", "maximum", "value_ps", 5401.0),
+                                 models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(ref30, "write_ddr_low_late", "maximum", "value_ps", 5381.0),
+                                 models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(ref30, "write_ddr_high_early", "minimum", "clock_edge", "F"),
+                                 models, true).empty());
+    auto missing_early = ref30.object_items();
+    auto missing_bounds = missing_early["bounds"].object_items();
+    missing_bounds.erase("write_ddr_low_early");
+    missing_early["bounds"] = missing_bounds;
+    EXPECT_FALSE(audit_reference(json11::Json(missing_early), models, true).empty());
 }
 
 TEST_F(IoDelayTest, NativeSdrCaptureHasOnePadEdgeAndCompleteDataOeTiming)
