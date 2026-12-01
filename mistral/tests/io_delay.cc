@@ -1190,13 +1190,29 @@ TEST_F(IoDelayTest, NativeClockForwardingReferenceAuditCoversEarlyAndLateBounds)
                 "set_output_delay -clock memory -max 1.0 [get_ports dout]\n");
             TimingAnalyser timing(ctx.get()); timing.setup(false, false, true);
             EXPECT_EQ(timing.get_timing_result().clock_hold_slack.at(clock->name), expected_rise_hold);
+
+            // Positive holds are omitted from min_delay_violations. Move the
+            // minimum constraint far enough to report both registered-IO
+            // endpoints, then restore that known constraint shift below.
+            const char *probe_min_ns = "-7.0";
+            const delay_t restore_margin = ctx->getDelayFromNS(std::stof(min_ns) - std::stof(probe_min_ns));
+            sdc(std::string("set_output_delay -clock memory -min ") + probe_min_ns + " [get_ports dout]\n"
+                "set_output_delay -clock memory -max 1.0 [get_ports dout]\n");
+            TimingAnalyser hold_paths(ctx.get()); hold_paths.setup(false, false, true);
             for (const auto &model : models) {
                 const auto key = CellPortKey(output->name, ctx->id(std::string("PAD$timing$write$") +
                                                                    model.name.str(ctx.get()) + "$external"));
-                std::vector<EndpointClockPairTiming> rows;
-                ASSERT_TRUE(timing.get_endpoint_clock_pair_timings(key, rows));
-                ASSERT_EQ(rows.size(), 1u);
-                EXPECT_EQ(rows.front().hold_margin,
+                const auto &paths = hold_paths.get_timing_result().min_delay_violations;
+                auto path = std::find_if(paths.begin(), paths.end(), [&](const CriticalPath &candidate) {
+                    return candidate.clock_pair.start.edge == model.clocking.edge && !candidate.segments.empty() &&
+                           candidate.segments.back().to == std::make_pair(key.cell, key.port);
+                });
+                ASSERT_NE(path, paths.end());
+                ASSERT_EQ(path->segments.back().type, CriticalPath::Segment::Type::HOLD);
+                delay_t reported_hold = 0;
+                for (const auto &segment : path->segments)
+                    reported_hold += segment.delay;
+                EXPECT_EQ(reported_hold + restore_margin,
                           model.clocking.edge == RISING_EDGE ? expected_rise_hold : expected_fall_hold);
             }
         };
