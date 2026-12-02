@@ -104,7 +104,10 @@ DQ/address/bank/command/mask pins, or `MISTRAL_SDRIO` on DQ with both data
 and OE registered. Output timing includes the output buffer and declared load;
 `BOARD_MODEL_FAR_C` must specify a finite 0..30pF in farads (e.g. `3e-11`)
 or with suffix `P`/`p`. Every supported load uses the conservative 30pF late
-bound and a zero early bound. Load values are declarations, not measurements.
+bound (5.280ns data, 5.420ns OE). Early bounds are 1.780ns (data) and 1.840ns
+(OE): the 0pF fast-corner reference minima (1979/2050ps) less a 10% guardband,
+rounded down to 10ps, as for the AD20 forwarder below. Load values are
+declarations, not measurements.
 
 The same profile supports constant `MISTRAL_DDROUT` clock forwarding on
 AD20 with a declared supported load. It models both pad edges independently:

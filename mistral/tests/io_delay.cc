@@ -1252,6 +1252,115 @@ TEST_F(IoDelayTest, NativeClockForwardingReferenceAuditCoversEarlyAndLateBounds)
     EXPECT_FALSE(audit_reference(json11::Json(missing_early), models, true).empty());
 }
 
+TEST_F(IoDelayTest, NativeRegisteredOutputEarlyBoundsCoverReferencesAndReachHold)
+{
+    registered_boundaries();
+    auto *test_ctx = static_cast<IoBoundaryTestContext *>(ctx.get());
+    test_ctx->native_models = true;
+    bidir->attrs[id_LOC] = std::string("PIN_V12");
+    bidir->attrs[ctx->id("NEXTPNR_GPIO_TIMING_PROFILE")] = std::string("QUARTUS_17_0_2_RAMTEST");
+    ctx->bindBel(ctx->get_io_pin_bel(ctx->cyclonev->pin_find_name("V12")), bidir, STRENGTH_LOCKED);
+
+    auto load_reference = [](const char *filename) {
+        const auto path = std::filesystem::path(__FILE__).parent_path() / "gpio-timing" / filename;
+        std::ifstream stream(path);
+        EXPECT_TRUE(stream.good()) << path;
+        std::stringstream buffer;
+        buffer << stream.rdbuf();
+        std::string error;
+        auto parsed = json11::Json::parse(buffer.str(), error);
+        EXPECT_TRUE(error.empty()) << error;
+        return parsed;
+    };
+    // Early bounds must sit at least 10% below every 0 pF and 30 pF
+    // fast-corner minimum; late bounds at or above every slow-corner maximum.
+    auto audit = [&](const json11::Json &ref, const std::vector<RegisteredIoTiming> &models,
+                     bool check_late) -> std::string {
+        const auto &bounds = ref["bounds"];
+        if (!bounds.is_object()) return "missing bounds object";
+        for (const auto &model : models) {
+            const std::string channel = model.name == ctx->id("oe") ? "oe" : "data";
+            const auto &early = bounds["write_" + channel + "_early"]["minimum"];
+            if (!early.is_object() || !early["value_ps"].is_number() || early["clock_edge"].string_value() != "R")
+                return "missing or invalid early bound for " + channel;
+            const double minimum = early["value_ps"].number_value();
+            if (model.clocking.clockToQ.minDelay() <= 0 || double(model.clocking.clockToQ.minDelay()) > 0.9 * minimum)
+                return "early bound not 10% below the reference minimum for " + channel;
+            if (check_late) {
+                const auto &late = bounds["write_" + channel + "_late"]["maximum"];
+                if (!late.is_object() || !late["value_ps"].is_number())
+                    return "missing or invalid late bound for " + channel;
+                if (double(model.clocking.clockToQ.maxDelay()) < late["value_ps"].number_value())
+                    return "late bound below reference maximum for " + channel;
+            }
+        }
+        return {};
+    };
+    const auto ref30 = load_reference("ramtest-pad-reference30.json");
+    const auto ref0 = load_reference("ramtest-pad-reference0.json");
+    for (const char *load : {"0", "30P"}) {
+        bidir->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string(load);
+        const auto models = ctx->getRegisteredIoTiming(bidir, id_PAD, false);
+        ASSERT_EQ(models.size(), 2u);
+        EXPECT_EQ(models[0].name, ctx->id("data"));
+        EXPECT_EQ(models[0].clocking.clockToQ.minDelay(), 1780);
+        EXPECT_EQ(models[0].clocking.clockToQ.maxDelay(), 5280);
+        EXPECT_EQ(models[1].name, ctx->id("oe"));
+        EXPECT_EQ(models[1].clocking.clockToQ.minDelay(), 1840);
+        EXPECT_EQ(models[1].clocking.clockToQ.maxDelay(), 5420);
+        EXPECT_EQ(audit(ref30, models, true), "");
+        EXPECT_EQ(audit(ref0, models, false), "");
+    }
+
+    // Negative cases: a reference whose minimum the bound no longer clears by
+    // 10%, or whose maximum exceeds the late bound, or a missing channel.
+    const auto models = ctx->getRegisteredIoTiming(bidir, id_PAD, false);
+    auto mutate = [](const json11::Json &base, const char *key, const char *extremum, const char *field,
+                     const json11::Json &value) {
+        auto root = base.object_items();
+        auto bounds = root["bounds"].object_items();
+        auto entry = bounds[key].object_items();
+        auto ext = entry[extremum].object_items();
+        ext[field] = value;
+        entry[extremum] = ext;
+        bounds[key] = entry;
+        root["bounds"] = bounds;
+        return json11::Json(root);
+    };
+    EXPECT_FALSE(audit(mutate(ref0, "write_data_early", "minimum", "value_ps", 1977.0), models, false).empty());
+    EXPECT_FALSE(audit(mutate(ref0, "write_oe_early", "minimum", "value_ps", 2044.0), models, false).empty());
+    EXPECT_FALSE(audit(mutate(ref30, "write_data_late", "maximum", "value_ps", 5281.0), models, true).empty());
+    EXPECT_FALSE(audit(mutate(ref30, "write_oe_late", "maximum", "value_ps", 5421.0), models, true).empty());
+    EXPECT_FALSE(audit(mutate(ref0, "write_data_early", "minimum", "clock_edge", "F"), models, false).empty());
+    auto missing = ref0.object_items();
+    auto missing_bounds = missing["bounds"].object_items();
+    missing_bounds.erase("write_oe_early");
+    missing["bounds"] = missing_bounds;
+    EXPECT_FALSE(audit(json11::Json(missing), models, false).empty());
+
+    // STA uses the early bound: with a hold requirement tight enough that the
+    // pad sets the clock's hold slack, replacing the native models by the same
+    // models with a zero early bound moves that slack by exactly 1780 ps.
+    bidir->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string("30P");
+    sdc("set_output_delay -clock memory -min -9.0 [get_ports {dq[0]}]\n"
+        "set_output_delay -clock memory -max 1.0 [get_ports {dq[0]}]\n");
+    auto hold_slack = [&]() {
+        TimingAnalyser timing(ctx.get());
+        timing.setup(false, false, true);
+        return timing.get_timing_result().clock_hold_slack.at(clock->name);
+    };
+    const delay_t native = hold_slack();
+    auto zeroed = ctx->getRegisteredIoTiming(bidir, id_PAD, false);
+    for (auto &model : zeroed)
+        model.clocking.clockToQ = DelayQuad(0, model.clocking.clockToQ.maxDelay());
+    test_ctx->boundary_models[{bidir->name, false}] = zeroed;
+    test_ctx->boundary_models[{bidir->name, true}] = ctx->getRegisteredIoTiming(bidir, id_PAD, true);
+    test_ctx->native_models = false;
+    const delay_t zero = hold_slack();
+    EXPECT_LT(zero, 0);
+    EXPECT_EQ(native - zero, 1780);
+}
+
 TEST_F(IoDelayTest, NativeSdrCaptureHasOnePadEdgeAndCompleteDataOeTiming)
 {
     registered_boundaries();

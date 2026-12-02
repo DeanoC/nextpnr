@@ -687,19 +687,31 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
         return {};
     timing.clock_port = id_CLK;
     timing.edge = RISING_EDGE;
-    // Zero is a conservative early bound. Do not promote the fastest observed
-    // fit to a guaranteed silicon minimum. Use the 30pF late bound at all
-    // supported declared loads, without extrapolating a load curve.
-    timing.clockToQ = DelayQuad(0, 5280);
+    // Late bounds use the 30 pF slow-corner maxima of
+    // ramtest-pad-reference30.json (data 5276 ps, OE 5416 ps), rounded
+    // outward to 10 ps, at every supported declared load, without
+    // extrapolating a load curve.
+    //
+    // Early bounds, as for the AD20 forwarder: the lightest supported load
+    // (0 pF) switches fastest. ramtest-pad-reference0.json observes
+    // MIN_fast_1100mv_-40c minima of 1979 ps (data) and 2050 ps (OE). Subtract
+    // a 10% guardband (198 / 205 ps, rounded down to 10 ps -> 1780 / 1840 ps)
+    // for supply tolerance, jitter/OCV and unmodelled fit variation, so the
+    // fastest observed fit is not promoted to a guaranteed silicon minimum.
+    // nextpnr's analogue routing model is slow-corner only: these bounds make
+    // write and command hold checkable without certifying correlated
+    // four-corner hold.
+    constexpr delay_t data_early = 1780, data_late = 5280, oe_early = 1840, oe_late = 5420;
+    timing.clockToQ = DelayQuad(data_early, data_late);
     DelayQuad prefix;
     if (gpio_core_clock_prefix(cell,id_I,prefix))
-        timing.clockToQ = DelayQuad(0,5280+prefix.maxRiseDelay());
+        timing.clockToQ = DelayQuad(data_early+prefix.minRiseDelay(),data_late+prefix.maxRiseDelay());
     RegisteredIoTiming data{id("data"), timing};
     if (cell->type == id_MISTRAL_SDROUT)
         return {data};
-    timing.clockToQ = DelayQuad(0, 5420);
+    timing.clockToQ = DelayQuad(oe_early, oe_late);
     if (gpio_core_clock_prefix(cell,id_OE,prefix))
-        timing.clockToQ = DelayQuad(0,5420+prefix.maxRiseDelay());
+        timing.clockToQ = DelayQuad(oe_early+prefix.minRiseDelay(),oe_late+prefix.maxRiseDelay());
     return {data, {id("oe"), timing}};
 }
 

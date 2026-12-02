@@ -100,7 +100,10 @@ TEST_F(GpioCoreTimingTest, PadChecksMoveToTheSameNativeClockFrame) {
     ASSERT_EQ(before.size(),2);ASSERT_EQ(after.size(),2);ASSERT_EQ(capture.size(),1);
     EXPECT_GT(after[0].clocking.clockToQ.maxDelay(),before[0].clocking.clockToQ.maxDelay());
     EXPECT_GT(after[1].clocking.clockToQ.maxDelay(),before[1].clocking.clockToQ.maxDelay());
-    EXPECT_EQ(after[0].clocking.clockToQ.minDelay(),0);
+    // The early bound moves with the native prefix too (1780 ps data, 1840 ps OE at the pad).
+    EXPECT_EQ(before[0].clocking.clockToQ.minDelay(),1780);EXPECT_EQ(before[1].clocking.clockToQ.minDelay(),1840);
+    EXPECT_GE(after[0].clocking.clockToQ.minDelay(),before[0].clocking.clockToQ.minDelay());
+    EXPECT_GE(after[1].clocking.clockToQ.minDelay(),before[1].clocking.clockToQ.minDelay());
     EXPECT_LT(capture[0].clocking.setup.maxDelay(),1910);EXPECT_GT(capture[0].clocking.hold.maxDelay(),-310);
     auto after_clock=ctx->getPrimitiveClockRequirements(gpio);ASSERT_EQ(after_clock.size(),2);
     for(size_t i=0;i<after_clock.size();i++) {
