@@ -21,6 +21,7 @@
 #include "lut_route_minimum.h"
 
 #include <cstdio>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -214,8 +215,11 @@ std::optional<double> gpio_pad_load(const Context *ctx, const CellInfo *cell)
         return {};
     const std::string value = attr->second.as_string();
     char *end = nullptr;
+    // A positive value below double's range underflows to 0 with ERANGE; it
+    // must not select the 0 pF bounds, so reject any out-of-range value.
+    errno = 0;
     double load = std::strtod(value.c_str(), &end);
-    if (end == value.c_str()) return {};
+    if (end == value.c_str() || errno == ERANGE) return {};
     if (*end == 'p' || *end == 'P') { load *= 1e-12; ++end; }
     if (*end != '\0' || !std::isfinite(load) || load < 0 || load > 30e-12)
         return {};

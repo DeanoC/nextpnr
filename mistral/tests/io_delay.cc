@@ -1002,7 +1002,7 @@ TEST_F(IoDelayTest, NativeReferenceProfileRejectsUnqualifiedPinsLoadsAndModes)
     bidir->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string("3e-11");
     ctx->bindBel(ctx->get_io_pin_bel(ctx->cyclonev->pin_find_name("V12")), bidir, STRENGTH_LOCKED);
     ASSERT_EQ(ctx->getRegisteredIoTiming(bidir, id_PAD, false).size(), 2u);
-    for (const char *value : {"31P", "-1P", "nan", "inf", "30Pjunk", "", "30", "1e300"}) {
+    for (const char *value : {"31P", "-1P", "nan", "inf", "30Pjunk", "", "30", "1e300", "1e-400", "1e-400P"}) {
         bidir->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string(value);
         EXPECT_TRUE(ctx->getRegisteredIoTiming(bidir, id_PAD, false).empty()) << value;
         // External capacitance does not alter the input-capture envelope.
