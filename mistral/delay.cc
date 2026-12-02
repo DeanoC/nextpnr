@@ -21,9 +21,11 @@
 #include "lut_route_minimum.h"
 
 #include <cstdio>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 
 NEXTPNR_NAMESPACE_BEGIN
 
@@ -204,19 +206,24 @@ bool gpio_pad_profile(const Context *ctx, const CellInfo *cell, bool dq_only)
     return true;
 }
 
-bool gpio_pad_load(const Context *ctx, const CellInfo *cell)
+std::optional<double> gpio_pad_load(const Context *ctx, const CellInfo *cell)
 {
     // Far C is in farads in Quartus QSF. Support numeric scientific notation
     // and the common pF suffix; reject unknown suffixes and omitted loads.
     auto attr = cell->attrs.find(ctx->id("BOARD_MODEL_FAR_C"));
     if (attr == cell->attrs.end() || !attr->second.is_string)
-        return false;
+        return {};
     const std::string value = attr->second.as_string();
     char *end = nullptr;
+    // A positive value below double's range underflows to 0 with ERANGE; it
+    // must not select the 0 pF bounds, so reject any out-of-range value.
+    errno = 0;
     double load = std::strtod(value.c_str(), &end);
-    if (end == value.c_str()) return false;
+    if (end == value.c_str() || errno == ERANGE) return {};
     if (*end == 'p' || *end == 'P') { load *= 1e-12; ++end; }
-    return *end == '\0' && std::isfinite(load) && load >= 0 && load <= 30e-12;
+    if (*end != '\0' || !std::isfinite(load) || load < 0 || load > 30e-12)
+        return {};
+    return load;
 }
 
 bool dsp_bool_param(const dict<IdString, Property> &params, IdString key, bool def = false)
@@ -624,15 +631,20 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
              int_or_default(cell->params, id("IOREG_IN_DDR"), 0));
     TimingClockingInfo timing{};
     if (cell->type == id_MISTRAL_DDROUT) {
-        if (input || !gpio_pad_load(getCtx(), cell)) return {};
+        const auto load = gpio_pad_load(getCtx(), cell);
+        if (input || !load) return {};
         // Constant clock-forwarder fits in both polarities reproduce the
         // varying-data AD20 mux envelope. Its muxsel and register clock pins
         // share identical routing prefixes at every checked corner/edge;
         // check_mux_clock_frame.py audits that reference frame explicitly.
         //
-        // Late bounds use the 30 pF slow-corner maxima from
-        // clock-forward-reference30.json (5391 / 5372 ps), rounded outward to
-        // 10 ps (5400 / 5380 ps), covering every declared load in 0..30 pF.
+        // Late bounds come from the slow-corner maxima, rounded up to 10 ps.
+        // A declared load of exactly 0 pF uses ramtest-pad-reference0.json
+        // (4170 / 4151 ps -> 4170 / 4160 ps): the unloaded pin, as Quartus
+        // times it with no board model. It is a declaration, not an upper
+        // bound for a real board. Any other declared load in (0, 30] pF uses
+        // clock-forward-reference30.json (5391 / 5372 ps -> 5400 / 5380 ps),
+        // without interpolating a load curve.
         //
         // Early bounds must cover the lightest supported load (0 pF, where the
         // pad switches fastest): ramtest-pad-reference0.json observes
@@ -646,12 +658,13 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
         // so this makes read hold checkable without certifying correlated
         // four-corner fast-corner hold.
         const bool high = cell->params.at(id_DDR_HIGH).as_int64() != 0;
+        const bool unloaded = *load == 0;
         timing.clock_port = id_CLK;
         timing.edge = RISING_EDGE;
-        timing.clockToQ = DelayQuad(1840, 5400);
+        timing.clockToQ = DelayQuad(1840, unloaded ? 4170 : 5400);
         RegisteredIoTiming rising{high ? id("rise") : id("fall"), timing};
         timing.edge = FALLING_EDGE;
-        timing.clockToQ = DelayQuad(1840, 5380);
+        timing.clockToQ = DelayQuad(1840, unloaded ? 4160 : 5380);
         return {rising, {high ? id("fall") : id("rise"), timing}};
     }
     // Outward-rounded complete pad envelopes from input-zero-reference30.json.
@@ -679,7 +692,8 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
         timing.setup = DelayPair(1900); timing.hold = DelayPair(-300);
         return {high, {id("low"), timing}};
     }
-    if (!gpio_pad_load(getCtx(), cell) || !gpio_output_registered(getCtx(), cell))
+    const auto load = gpio_pad_load(getCtx(), cell);
+    if (!load || !gpio_output_registered(getCtx(), cell))
         return {};
     // Mixed combinational data/OE would require additional boundary arcs.
     // Reject the whole direction instead of reporting only the data register.
@@ -687,10 +701,11 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
         return {};
     timing.clock_port = id_CLK;
     timing.edge = RISING_EDGE;
-    // Late bounds use the 30 pF slow-corner maxima of
-    // ramtest-pad-reference30.json (data 5276 ps, OE 5416 ps), rounded
-    // outward to 10 ps, at every supported declared load, without
-    // extrapolating a load curve.
+    // Late bounds come from the slow-corner maxima, rounded up to 10 ps, as
+    // for the forwarder: at a declared 0 pF, ramtest-pad-reference0.json
+    // (data 4143 ps, OE 4235 ps -> 4150 / 4240 ps); at any other declared
+    // load in (0, 30] pF, ramtest-pad-reference30.json (5276 / 5416 ps ->
+    // 5280 / 5420 ps), without interpolating a load curve.
     //
     // Early bounds, as for the AD20 forwarder: the lightest supported load
     // (0 pF) switches fastest. ramtest-pad-reference0.json observes
@@ -701,7 +716,9 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
     // nextpnr's analogue routing model is slow-corner only: these bounds make
     // write and command hold checkable without certifying correlated
     // four-corner hold.
-    constexpr delay_t data_early = 1780, data_late = 5280, oe_early = 1840, oe_late = 5420;
+    const bool unloaded = *load == 0;
+    constexpr delay_t data_early = 1780, oe_early = 1840;
+    const delay_t data_late = unloaded ? 4150 : 5280, oe_late = unloaded ? 4240 : 5420;
     timing.clockToQ = DelayQuad(data_early, data_late);
     DelayQuad prefix;
     if (gpio_core_clock_prefix(cell,id_I,prefix))

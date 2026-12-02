@@ -1,0 +1,151 @@
+{
+  "classification": "fitted pad reference observations; not a production model or hardware signoff",
+  "clock_reference": "GPIO register clock or DDIO output mux routing ingress; upstream network excluded",
+  "device": "5CSEBA6U23I7",
+  "io_standard": "3.3-V LVTTL",
+  "forwarded_clock_polarities": {
+    "clock-forward": false,
+    "clock-forward-inverted": true
+  },
+  "all_transitions": true,
+  "ddr_output_pin": "AD20",
+  "output_load_pf": 0.0,
+  "bounds": {
+    "write_ddr_high_early": {
+      "count": 16,
+      "minimum": {
+        "value_ps": 2049.0,
+        "clock_edge": "R",
+        "data_transition": "FF",
+        "pad_transition": "F",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 2049.0,
+        "variant": "clock-forward-inverted",
+        "report": "MIN_fast_1100mv_-40c/output-fall-hold.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "a9431707530edad2243121c8d0c6fae9e10f620f705c2af2006cedca8d8d8ab9"
+      },
+      "maximum": {
+        "value_ps": 4006.0,
+        "clock_edge": "R",
+        "data_transition": "RR",
+        "pad_transition": "R",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 4006.0,
+        "variant": "clock-forward",
+        "report": "7_slow_1100mv_100c/output-hold.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "d1c3d1cd615d5f36d87e0d32bb3c010de1381bfe955b48b145d9114c30ab1b4c"
+      }
+    },
+    "write_ddr_high_late": {
+      "count": 16,
+      "minimum": {
+        "value_ps": 2092.0,
+        "clock_edge": "R",
+        "data_transition": "FF",
+        "pad_transition": "F",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 2092.0,
+        "variant": "clock-forward-inverted",
+        "report": "MIN_fast_1100mv_-40c/output-fall-setup.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "2c390dfa11465d0c63bb3f5686f1992d74d415cb1480c5219dd8397b570bd025"
+      },
+      "maximum": {
+        "value_ps": 4170.0,
+        "clock_edge": "R",
+        "data_transition": "RR",
+        "pad_transition": "R",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 4170.0,
+        "variant": "clock-forward",
+        "report": "7_slow_1100mv_100c/output-rise-setup.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "577d189b5a178245a18629c34a596b763abba6ca9f1bfc8de5d098841553035c"
+      }
+    },
+    "write_ddr_low_early": {
+      "count": 16,
+      "minimum": {
+        "value_ps": 2045.0,
+        "clock_edge": "F",
+        "data_transition": "FF",
+        "pad_transition": "F",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 2045.0,
+        "variant": "clock-forward",
+        "report": "MIN_fast_1100mv_-40c/output-fall-hold.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "96b416c661f2ac413a66dda9855e4be08c30c4f4f393443c69833c7e2fb9d166"
+      },
+      "maximum": {
+        "value_ps": 3988.0,
+        "clock_edge": "F",
+        "data_transition": "RR",
+        "pad_transition": "R",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 3988.0,
+        "variant": "clock-forward-inverted",
+        "report": "7_slow_1100mv_100c/output-hold.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "1ba27a49f873895902b8a612978cf7515930b5cd976c1f6ebf20a868ac565c32"
+      }
+    },
+    "write_ddr_low_late": {
+      "count": 16,
+      "minimum": {
+        "value_ps": 2087.0,
+        "clock_edge": "F",
+        "data_transition": "FF",
+        "pad_transition": "F",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 2087.0,
+        "variant": "clock-forward",
+        "report": "MIN_fast_1100mv_-40c/output-fall-setup.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "c0c45159aa46c84d0797a974188a452926d1ad049d3281754be8c1bf090df8c9"
+      },
+      "maximum": {
+        "value_ps": 4151.0,
+        "clock_edge": "F",
+        "data_transition": "RR",
+        "pad_transition": "R",
+        "clock_reference": "DDIO output clock mux routing ingress",
+        "clock_local_ps": 0,
+        "data_local_ps": 4151.0,
+        "variant": "clock-forward-inverted",
+        "report": "7_slow_1100mv_100c/output-rise-setup.rpt",
+        "source": "FPGA_CLK1_50",
+        "target": "DDR_OUT",
+        "report_sha256": "d9f635fd9480d7bc4ba6f6c7f0746bde394e7256316f59158db08a615d7a0850"
+      }
+    }
+  },
+  "input_hashes": {
+    "clock-forward": {
+      "clock-forward.v": "50cf9ba642fff1cf7cfa99db8a4d87e54eb3a3508893497f651d2e2d19601318",
+      "clocks.sdc": "92319d793f093012fa28a2a0fb84a46304f3403d5aa73a17a5f6f9cf63cee2c7",
+      "top.qsf": "4afc7d1ad86ca8c716d2fcf8da78c8f7eb986ec2a5695d6c4567206a8bc240c6"
+    },
+    "clock-forward-inverted": {
+      "clock-forward-inverted.v": "f5762f83b17ed7c9dfd5b4aed12aa37c860ca01a7c5ae1879ab9ad624f74ae93",
+      "clocks.sdc": "92319d793f093012fa28a2a0fb84a46304f3403d5aa73a17a5f6f9cf63cee2c7",
+      "top.qsf": "c52c606ccd1cfe7cea08fe816e151a20e43af2b819b042f19c0b7a091927ec70"
+    }
+  }
+}

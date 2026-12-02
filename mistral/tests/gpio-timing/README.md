@@ -237,9 +237,17 @@ negative cases cover modified delays, nodes, transitions and missing edges.
 
 Only constant forwarders at AD20 are enabled in the explicit reference
 profile. Both pad phases and their native clock routes remain visible to STA.
-Late bounds remain 5.400 ns (rising launch) and 5.380 ns (falling launch),
-outward-rounded from the 30 pF slow-corner maxima (5391 / 5372 ps) so every
-declared load in 0–30 pF is bounded above.
+Late bounds follow the declared load. Any load in (0, 30] pF uses 5.400 ns
+(rising launch) and 5.380 ns (falling launch), rounded up from the 30 pF
+slow-corner maxima (5391 / 5372 ps), so every such load is bounded above
+without a load curve. A declared 0 pF uses 4.170 / 4.160 ns, rounded up from
+the 0 pF slow-corner maxima (4170 / 4151 ps). The same command at
+`--output-load-pf 0` produced `clock-forward-reference0.json` (both
+polarities, 16 observations each); it reproduces the varying-data
+`ramtest-pad-reference0.json` AD20 extrema exactly (late 4170 / 4151 ps,
+early 2049 / 2045 ps). A 0 pF declaration matches how Quartus times a pin
+with no board model. It has 0 / 9 ps of headroom over the fits and is not an
+upper bound for a real board.
 
 For early arrival, lighter load makes the pad switch faster: at 0 pF
 (`ramtest-pad-reference0.json`), `MIN_fast_1100mv_-40c` reaches 2049 ps
@@ -251,8 +259,9 @@ the 0 pF fast-corner minima, and 767 / 763 ps below the 30 pF minima, rounded
 down to 10 ps) covering supply-voltage tolerance, jitter/OCV, and unmodeled fit
 variation across the full 0–30 pF load range. `IoDelayTest` in
 `mistral/tests/io_delay.cc` audits both early and late bounds against
-`clock-forward-reference30.json` and `ramtest-pad-reference0.json`, including
-negative cases that reject modified references.
+`clock-forward-reference30.json`, `clock-forward-reference0.json` and
+`ramtest-pad-reference0.json`, each load's late bounds against that load's
+references, including negative cases that reject modified references.
 
 This bound makes read hold checkable, but it does **not** certify fast-corner
 hold: nextpnr's analogue routing model is the slow corner only, so pairing a
@@ -270,7 +279,9 @@ method as the AD20 forwarder. At 0 pF (`ramtest-pad-reference0.json`),
 `MIN_fast_1100mv_-40c` reaches 1979 ps (data) and 2050 ps (OE), 493 / 495 ps
 earlier than the 30 pF minima (2472 / 2545 ps). Less a 10% guardband rounded
 down to 10 ps, the backend uses **1780 ps** (data) and **1840 ps** (OE). Late
-bounds stay 5280 / 5420 ps from the 30 pF slow-corner maxima (5276 / 5416 ps).
+bounds are 5280 / 5420 ps from the 30 pF slow-corner maxima (5276 / 5416 ps)
+at any load in (0, 30] pF, and 4150 / 4240 ps from the 0 pF maxima
+(4143 / 4235 ps) at a declared 0 pF.
 `IoDelayTest.NativeRegisteredOutputEarlyBoundsCoverReferencesAndReachHold`
 audits both references, with negative cases, and checks that STA's hold slack
 moves by exactly the data early bound. As for the forwarder, this makes write

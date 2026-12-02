@@ -103,8 +103,12 @@ independent checks for both capture edges. Supported output is `MISTRAL_SDROUT` 
 DQ/address/bank/command/mask pins, or `MISTRAL_SDRIO` on DQ with both data
 and OE registered. Output timing includes the output buffer and declared load;
 `BOARD_MODEL_FAR_C` must specify a finite 0..30pF in farads (e.g. `3e-11`)
-or with suffix `P`/`p`. Every supported load uses the conservative 30pF late
-bound (5.280ns data, 5.420ns OE). Early bounds are 1.780ns (data) and 1.840ns
+or with suffix `P`/`p`. Late bounds follow the declared load: exactly 0pF
+uses the unloaded slow-corner maxima rounded up to 10ps (4.150ns data,
+4.240ns OE), as Quartus times a pin with no board model; any other load in
+(0, 30] pF uses the conservative 30pF late bound (5.280ns data, 5.420ns OE),
+without interpolating a load curve. A 0pF declaration matches Quartus; it is
+not an upper bound for a real board. Early bounds are 1.780ns (data) and 1.840ns
 (OE): the 0pF fast-corner reference minima (1979/2050ps) less a 10% guardband,
 rounded down to 10ps, as for the AD20 forwarder below. Load values are
 declarations, not measurements.
@@ -114,7 +118,8 @@ AD20 with a declared supported load. It models both pad edges independently:
 `DDR_HIGH=1` makes the pad rise on the fabric rising edge; `DDR_HIGH=0` makes
 it rise on the fabric falling edge. Maximum mux-ingress-to-pad delays are
 5.400ns for fabric rising launches and 5.380ns for falling launches (from the
-30pF slow-corner reference). Minimum mux-ingress-to-pad delays use an explicit
+30pF slow-corner reference), or 4.170 / 4.160ns at a declared 0pF (from the
+0pF constant-forwarder and varying-data references). Minimum mux-ingress-to-pad delays use an explicit
 1.840ns early bound for both launch edges, derived from the 0pF fast-corner
 reference minima (2049/2045ps) less a 10% guardband (rounded down to 10ps) so
 it remains below every observed fast-corner delay across 0..30pF. The native
