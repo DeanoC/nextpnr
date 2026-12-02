@@ -263,6 +263,20 @@ chip's clock waveform. See `../registered-pad/check_clock.py` for native
 normal/inverted forwarding, primitive guards and checkpoint replay.
 
 
+## Early bounds for registered SDRAM outputs
+
+Registered `MISTRAL_SDROUT` data and `MISTRAL_SDRIO` data and OE use the same
+method as the AD20 forwarder. At 0 pF (`ramtest-pad-reference0.json`),
+`MIN_fast_1100mv_-40c` reaches 1979 ps (data) and 2050 ps (OE), 493 / 495 ps
+earlier than the 30 pF minima (2472 / 2545 ps). Less a 10% guardband rounded
+down to 10 ps, the backend uses **1780 ps** (data) and **1840 ps** (OE). Late
+bounds stay 5280 / 5420 ps from the 30 pF slow-corner maxima (5276 / 5416 ps).
+`IoDelayTest.NativeRegisteredOutputEarlyBoundsCoverReferencesAndReachHold`
+audits both references, with negative cases, and checks that STA's hold slack
+moves by exactly the data early bound. As for the forwarder, this makes write
+and command hold checkable against a forwarded clock but pairs fast-corner pad
+bounds with slow-corner routing: it is not a correlated four-corner check.
+
 ## SDR capture on the actual SDRAM pins
 
 `--variants ramtest-sdr-pads --all-transitions --output-load-pf 30` fits the
