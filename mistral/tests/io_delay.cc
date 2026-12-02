@@ -1052,7 +1052,7 @@ TEST_F(IoDelayTest, NativeReferenceProfileSupportsStandaloneSdrOutputAndDdrInput
     auto write = ctx->getRegisteredIoTiming(output, id_PAD, false);
     ASSERT_EQ(write.size(), 1u);
     EXPECT_EQ(write.front().name, ctx->id("data"));
-    EXPECT_EQ(write.front().clocking.clockToQ.maxDelay(), 5280);
+    EXPECT_EQ(write.front().clocking.clockToQ.maxDelay(), 4150); // declared 0 pF: the unloaded late bound
     EXPECT_EQ(ctx->getPrimitiveClockRequirements(output).size(), 1u);
     input->type = id_MISTRAL_DDRIN;
     input->addInput(id_CLK); input->connectPort(id_CLK, clock);
@@ -1164,19 +1164,24 @@ TEST_F(IoDelayTest, NativeClockForwardingReferenceAuditCoversEarlyAndLateBounds)
 
     const auto ref30 = load_reference("clock-forward-reference30.json");
     const auto ref0 = load_reference("ramtest-pad-reference0.json");
+    const auto forward0 = load_reference("clock-forward-reference0.json");
 
     for (bool normal : {true, false}) {
         output->params[id_DDR_HIGH] = int(normal);
-        for (const char *load : {"0", "30P"}) {
+        // A declared 0 pF takes the unloaded late bounds; any other load in
+        // (0, 30] pF, however small, takes the 30 pF ones.
+        for (const char *load : {"0", "1e-15", "30P"}) {
+            const bool unloaded = std::string(load) == "0";
             output->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string(load);
             const auto models = ctx->getRegisteredIoTiming(output, id_PAD, false);
             ASSERT_EQ(models.size(), 2u);
             EXPECT_EQ(models[0].clocking.clockToQ.minDelay(), 1840);
-            EXPECT_EQ(models[0].clocking.clockToQ.maxDelay(), 5400);
+            EXPECT_EQ(models[0].clocking.clockToQ.maxDelay(), unloaded ? 4170 : 5400);
             EXPECT_EQ(models[1].clocking.clockToQ.minDelay(), 1840);
-            EXPECT_EQ(models[1].clocking.clockToQ.maxDelay(), 5380);
-            EXPECT_EQ(audit_reference(ref30, models, true), "");
-            EXPECT_EQ(audit_reference(ref0, models, false), "");
+            EXPECT_EQ(models[1].clocking.clockToQ.maxDelay(), unloaded ? 4160 : 5380);
+            EXPECT_EQ(audit_reference(ref30, models, !unloaded), "");
+            EXPECT_EQ(audit_reference(ref0, models, true), "");
+            EXPECT_EQ(audit_reference(forward0, models, true), "");
             // Confirm at least 200 ps guardband below the 0 pF fast-corner minima.
             EXPECT_LE(models[0].clocking.clockToQ.minDelay() + 200,
                       int(ref0["bounds"]["write_ddr_high_early"]["minimum"]["value_ps"].number_value()));
@@ -1245,6 +1250,20 @@ TEST_F(IoDelayTest, NativeClockForwardingReferenceAuditCoversEarlyAndLateBounds)
                                  models, true).empty());
     EXPECT_FALSE(audit_reference(mutate_bound(ref30, "write_ddr_high_early", "minimum", "clock_edge", "F"),
                                  models, true).empty());
+    output->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string("0");
+    const auto unloaded_models = ctx->getRegisteredIoTiming(output, id_PAD, false);
+    EXPECT_FALSE(audit_reference(mutate_bound(ref0, "write_ddr_high_late", "maximum", "value_ps", 4171.0),
+                                 unloaded_models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(ref0, "write_ddr_low_late", "maximum", "value_ps", 4161.0),
+                                 unloaded_models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(ref0, "write_ddr_low_late", "maximum", "clock_edge", "R"),
+                                 unloaded_models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(forward0, "write_ddr_high_late", "maximum", "value_ps", 4171.0),
+                                 unloaded_models, true).empty());
+    EXPECT_FALSE(audit_reference(mutate_bound(forward0, "write_ddr_low_late", "maximum", "value_ps", 4161.0),
+                                 unloaded_models, true).empty());
+    // The 30 pF reference must reject the unloaded late bounds.
+    EXPECT_FALSE(audit_reference(ref30, unloaded_models, true).empty());
     auto missing_early = ref30.object_items();
     auto missing_bounds = missing_early["bounds"].object_items();
     missing_bounds.erase("write_ddr_low_early");
@@ -1298,18 +1317,19 @@ TEST_F(IoDelayTest, NativeRegisteredOutputEarlyBoundsCoverReferencesAndReachHold
     };
     const auto ref30 = load_reference("ramtest-pad-reference30.json");
     const auto ref0 = load_reference("ramtest-pad-reference0.json");
-    for (const char *load : {"0", "30P"}) {
+    for (const char *load : {"0", "1e-15", "30P"}) {
+        const bool unloaded = std::string(load) == "0";
         bidir->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string(load);
         const auto models = ctx->getRegisteredIoTiming(bidir, id_PAD, false);
         ASSERT_EQ(models.size(), 2u);
         EXPECT_EQ(models[0].name, ctx->id("data"));
         EXPECT_EQ(models[0].clocking.clockToQ.minDelay(), 1780);
-        EXPECT_EQ(models[0].clocking.clockToQ.maxDelay(), 5280);
+        EXPECT_EQ(models[0].clocking.clockToQ.maxDelay(), unloaded ? 4150 : 5280);
         EXPECT_EQ(models[1].name, ctx->id("oe"));
         EXPECT_EQ(models[1].clocking.clockToQ.minDelay(), 1840);
-        EXPECT_EQ(models[1].clocking.clockToQ.maxDelay(), 5420);
-        EXPECT_EQ(audit(ref30, models, true), "");
-        EXPECT_EQ(audit(ref0, models, false), "");
+        EXPECT_EQ(models[1].clocking.clockToQ.maxDelay(), unloaded ? 4240 : 5420);
+        EXPECT_EQ(audit(ref30, models, !unloaded), "");
+        EXPECT_EQ(audit(ref0, models, true), "");
     }
 
     // Negative cases: a reference whose minimum the bound no longer clears by
@@ -1332,6 +1352,11 @@ TEST_F(IoDelayTest, NativeRegisteredOutputEarlyBoundsCoverReferencesAndReachHold
     EXPECT_FALSE(audit(mutate(ref30, "write_data_late", "maximum", "value_ps", 5281.0), models, true).empty());
     EXPECT_FALSE(audit(mutate(ref30, "write_oe_late", "maximum", "value_ps", 5421.0), models, true).empty());
     EXPECT_FALSE(audit(mutate(ref0, "write_data_early", "minimum", "clock_edge", "F"), models, false).empty());
+    bidir->attrs[ctx->id("BOARD_MODEL_FAR_C")] = std::string("0");
+    const auto unloaded_models = ctx->getRegisteredIoTiming(bidir, id_PAD, false);
+    EXPECT_FALSE(audit(mutate(ref0, "write_data_late", "maximum", "value_ps", 4151.0), unloaded_models, true).empty());
+    EXPECT_FALSE(audit(mutate(ref0, "write_oe_late", "maximum", "value_ps", 4241.0), unloaded_models, true).empty());
+    EXPECT_FALSE(audit(ref30, unloaded_models, true).empty());
     auto missing = ref0.object_items();
     auto missing_bounds = missing["bounds"].object_items();
     missing_bounds.erase("write_oe_early");
