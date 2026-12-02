@@ -204,7 +204,7 @@ bool gpio_pad_profile(const Context *ctx, const CellInfo *cell, bool dq_only)
     return true;
 }
 
-bool gpio_pad_load(const Context *ctx, const CellInfo *cell)
+bool gpio_pad_load(const Context *ctx, const CellInfo *cell, double *farads = nullptr)
 {
     // Far C is in farads in Quartus QSF. Support numeric scientific notation
     // and the common pF suffix; reject unknown suffixes and omitted loads.
@@ -216,7 +216,60 @@ bool gpio_pad_load(const Context *ctx, const CellInfo *cell)
     double load = std::strtod(value.c_str(), &end);
     if (end == value.c_str()) return false;
     if (*end == 'p' || *end == 'P') { load *= 1e-12; ++end; }
+    if (farads) *farads = load;
     return *end == '\0' && std::isfinite(load) && load >= 0 && load <= 30e-12;
+}
+
+// Per-corner registered SDRAM pad bounds under QUARTUS_17_0_2_RAMTEST, in ps,
+// from mistral/tests/gpio-timing/ramtest-pad-corners.json: each corner's own
+// envelope over the fitted pins and transitions, rounded outward to 10 ps
+// (early down, late up). They carry no guardband: they exist only to pair a
+// pad with the AD20 forwarded clock at the same corner (IO delay
+// -reference_pin), which Quartus also does per corner on these fits. The
+// single-interval envelopes below remain the bounds for every other check.
+const char *const gpio_pad_corner_names[4] = {"7_slow_1100mv_100c", "7_slow_1100mv_-40c", "MIN_fast_1100mv_100c",
+                                              "MIN_fast_1100mv_-40c"};
+struct GpioPadCornerBound
+{
+    delay_t early, late;
+};
+// data, oe, forwarder with a rising fabric launch, forwarder with a falling one.
+enum GpioPadCornerChannel { PAD_CORNER_DATA, PAD_CORNER_OE, PAD_CORNER_FWD_RISE, PAD_CORNER_FWD_FALL };
+const GpioPadCornerBound gpio_pad_corners_0pf[4][4] = {
+        {{3810, 4150}, {3470, 3810}, {2360, 2530}, {1970, 2150}},
+        {{3950, 4240}, {3640, 3880}, {2430, 2570}, {2050, 2170}},
+        {{3980, 4170}, {3660, 3820}, {2440, 2510}, {2040, 2110}},
+        {{3960, 4160}, {3640, 3800}, {2430, 2500}, {2040, 2110}},
+};
+const GpioPadCornerBound gpio_pad_corners_30pf[4][4] = {
+        {{4450, 5280}, {3990, 4770}, {2930, 3500}, {2470, 2920}},
+        {{4610, 5420}, {4150, 4860}, {3000, 3570}, {2540, 2990}},
+        {{4710, 5400}, {4250, 4840}, {3080, 3540}, {2600, 2960}},
+        {{4690, 5380}, {4230, 4820}, {3080, 3540}, {2600, 2950}},
+};
+
+// A declared load of exactly 0 or 30 pF uses that fit. A load between them
+// uses, at each corner, the envelope of both fits: every corner's delay grows
+// with load in these references, so the two fits bound it.
+std::vector<std::pair<IdString, TimingClockingInfo>> gpio_pad_output_corners(const Context *ctx,
+                                                                             const CellInfo *cell,
+                                                                             GpioPadCornerChannel channel,
+                                                                             const TimingClockingInfo &base,
+                                                                             delay_t prefix_min, delay_t prefix_max)
+{
+    double load = 0;
+    if (!gpio_pad_load(ctx, cell, &load)) return {};
+    std::vector<std::pair<IdString, TimingClockingInfo>> result;
+    for (int corner = 0; corner < 4; ++corner) {
+        auto lo = gpio_pad_corners_0pf[channel][corner], hi = gpio_pad_corners_30pf[channel][corner];
+        GpioPadCornerBound bound = load == 0 ? lo : load == 30e-12 ? hi
+                                                : GpioPadCornerBound{std::min(lo.early, hi.early),
+                                                                     std::max(lo.late, hi.late)};
+        TimingClockingInfo info = base;
+        info.clockToQ = DelayQuad(bound.early + prefix_min, bound.late + prefix_max);
+        result.emplace_back(ctx->id(gpio_pad_corner_names[corner]), info);
+    }
+    return result;
 }
 
 bool dsp_bool_param(const dict<IdString, Property> &params, IdString key, bool def = false)
@@ -650,9 +703,12 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
         timing.edge = RISING_EDGE;
         timing.clockToQ = DelayQuad(1840, 5400);
         RegisteredIoTiming rising{high ? id("rise") : id("fall"), timing};
+        rising.corners = gpio_pad_output_corners(getCtx(), cell, PAD_CORNER_FWD_RISE, timing, 0, 0);
         timing.edge = FALLING_EDGE;
         timing.clockToQ = DelayQuad(1840, 5380);
-        return {rising, {high ? id("fall") : id("rise"), timing}};
+        RegisteredIoTiming falling{high ? id("fall") : id("rise"), timing};
+        falling.corners = gpio_pad_output_corners(getCtx(), cell, PAD_CORNER_FWD_FALL, timing, 0, 0);
+        return {rising, falling};
     }
     // Outward-rounded complete pad envelopes from input-zero-reference30.json.
     // Controlled D1/D3=0 fits match decoded native defaults on all 16 DQ pins;
@@ -704,15 +760,24 @@ std::vector<RegisteredIoTiming> Arch::getRegisteredIoTiming(const CellInfo *cell
     constexpr delay_t data_early = 1780, data_late = 5280, oe_early = 1840, oe_late = 5420;
     timing.clockToQ = DelayQuad(data_early, data_late);
     DelayQuad prefix;
-    if (gpio_core_clock_prefix(cell,id_I,prefix))
-        timing.clockToQ = DelayQuad(data_early+prefix.minRiseDelay(),data_late+prefix.maxRiseDelay());
+    delay_t prefix_min = 0, prefix_max = 0;
+    if (gpio_core_clock_prefix(cell,id_I,prefix)) {
+        prefix_min = prefix.minRiseDelay(); prefix_max = prefix.maxRiseDelay();
+        timing.clockToQ = DelayQuad(data_early+prefix_min,data_late+prefix_max);
+    }
     RegisteredIoTiming data{id("data"), timing};
+    data.corners = gpio_pad_output_corners(getCtx(), cell, PAD_CORNER_DATA, timing, prefix_min, prefix_max);
     if (cell->type == id_MISTRAL_SDROUT)
         return {data};
     timing.clockToQ = DelayQuad(oe_early, oe_late);
-    if (gpio_core_clock_prefix(cell,id_OE,prefix))
-        timing.clockToQ = DelayQuad(oe_early+prefix.minRiseDelay(),oe_late+prefix.maxRiseDelay());
-    return {data, {id("oe"), timing}};
+    prefix_min = prefix_max = 0;
+    if (gpio_core_clock_prefix(cell,id_OE,prefix)) {
+        prefix_min = prefix.minRiseDelay(); prefix_max = prefix.maxRiseDelay();
+        timing.clockToQ = DelayQuad(oe_early+prefix_min,oe_late+prefix_max);
+    }
+    RegisteredIoTiming oe{id("oe"), timing};
+    oe.corners = gpio_pad_output_corners(getCtx(), cell, PAD_CORNER_OE, timing, prefix_min, prefix_max);
+    return {data, oe};
 }
 
 std::vector<PrimitiveClockRequirement> Arch::getPrimitiveClockRequirements(const CellInfo *cell) const

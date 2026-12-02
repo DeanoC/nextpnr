@@ -288,6 +288,11 @@ struct RegisteredIoTiming
 {
     IdString name; // unique channel name within a pad and direction
     TimingClockingInfo clocking;
+    // Optional bounds at each characterized process/voltage/temperature
+    // corner, each keeping its own early/late (or setup/hold) interval. Only
+    // used to correlate this pad with a forwarded clock pad characterized at
+    // the same corners (IO delay -reference_pin); clocking stays the envelope.
+    std::vector<std::pair<IdString, TimingClockingInfo>> corners;
 };
 
 // Limits of a primitive timing model, referred to its real clock routing

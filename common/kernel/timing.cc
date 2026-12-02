@@ -300,6 +300,9 @@ void TimingAnalyser::get_cell_delays()
         }
     }
 
+    io_reference_corner_channels = io_reference_envelope_channels = 0;
+    io_reference_ports.clear();
+    io_reference_clocks.clear();
     for (const auto &row : read_io_delays(ctx)) {
         if (!row.is_object() || !row["port"].is_string() || !row["clock"].is_string() ||
             !row["input"].is_bool() || !row["fall"].is_bool())
@@ -315,6 +318,18 @@ void TimingAnalyser::get_cell_delays()
         if (delay.minDelay() > delay.maxDelay())
             log_error("IO delay minimum exceeds maximum for '%s'.\n", name.c_str(ctx));
         bool input = row["input"].bool_value();
+        const ClockEdge edge = row["fall"].bool_value() ? FALLING_EDGE : RISING_EDGE;
+        PerPort::IoDelay constraint{clock->name, edge, delay, delay};
+        constraint.input = input;
+        std::optional<RegisteredIoTiming> forwarder;
+        if (row["reference"].is_string()) {
+            forwarder = io_reference_forwarder(row["reference"].string_value(), clock, edge, name);
+            constraint.reference_clock = CellPortKey(ctx->ports.at(ctx->id(row["reference"].string_value())).net->driver.cell->name,
+                                                     forwarder->clocking.clock_port);
+            constraint.reference_edge = forwarder->clocking.edge;
+        } else if (!row["reference"].is_null()) {
+            log_error("Invalid saved IO delay reference pin for '%s'.\n", name.c_str(ctx));
+        }
         pool<IdString> buffers;
         auto *net = port->second.net;
         if (net->driver.cell) buffers.insert(net->driver.cell->name);
@@ -332,8 +347,10 @@ void TimingAnalyser::get_cell_delays()
                 for (const auto &pin : buffer->ports) {
                     if (pin.second.net != net) continue;
                     for (const auto &model : ctx->getRegisteredIoTiming(buffer, pin.first, input)) {
-                        add_registered_io_boundary(buffer, pin.first, input, model,
-                                PerPort::IoDelay{clock->name, row["fall"].bool_value() ? FALLING_EDGE : RISING_EDGE, delay});
+                        add_registered_io_boundary(buffer, pin.first, input,
+                                                   forwarder ? correlate_io_with_forwarder(model, *forwarder, input, buffer)
+                                                             : model,
+                                                   constraint);
                         ++matched;
                     }
                 }
@@ -346,12 +363,114 @@ void TimingAnalyser::get_cell_delays()
                 auto &pd = ports.at(CellPortKey(buffer->name, pin.first));
                 if (pd.io_delay)
                     log_error("Overlapping IO delay constraints at '%s.%s'.\n", buffer->name.c_str(ctx), pin.first.c_str(ctx));
-                pd.io_delay = PerPort::IoDelay{clock->name, row["fall"].bool_value() ? FALLING_EDGE : RISING_EDGE, delay};
+                if (forwarder)
+                    log_error("IO delay -reference_pin for '%s' needs a registered pad model at '%s'.\n",
+                              name.c_str(ctx), buffer->name.c_str(ctx));
+                pd.io_delay = constraint;
                 ++matched;
             }
         }
         if (!matched)
             log_error("IO delay for '%s' has no supported unregistered IO timing boundary or qualified registered-pad model.\n", name.c_str(ctx));
+    }
+    if (io_reference_corner_channels || io_reference_envelope_channels)
+        log_info("IO delays relative to a forwarded clock pad: %d channel(s) per corner, %d by envelope.\n",
+                 io_reference_corner_channels, io_reference_envelope_channels);
+}
+
+// The forwarded clock pad named by -reference_pin: a registered output whose
+// pad rising edge the constraint is written against. Its clock must be the
+// constraint's clock and its fabric launch edge the constraint's edge.
+RegisteredIoTiming TimingAnalyser::io_reference_forwarder(const std::string &reference, NetInfo *clock,
+                                                          ClockEdge edge, IdString constrained)
+{
+    auto port = ctx->ports.find(ctx->id(reference));
+    if (port == ctx->ports.end() || !port->second.net || !port->second.net->driver.cell)
+        log_error("IO delay reference pin '%s' for '%s' is missing or undriven.\n", reference.c_str(),
+                  constrained.c_str(ctx));
+    auto *cell = port->second.net->driver.cell;
+    for (const auto &model : ctx->getRegisteredIoTiming(cell, port->second.net->driver.port, false)) {
+        if (model.name != ctx->id("rise")) continue;
+        auto *clock_port = cell->getPort(model.clocking.clock_port);
+        if (!clock_port || clock_port != clock || model.clocking.edge != edge)
+            log_error("IO delay reference pin '%s' for '%s' rises on a different clock or edge than the constraint.\n",
+                      reference.c_str(), constrained.c_str(ctx));
+        return model;
+    }
+    log_error("IO delay reference pin '%s' for '%s' has no qualified registered pad model with a rising pad edge.\n",
+              reference.c_str(), constrained.c_str(ctx));
+}
+
+// A pad relative to the forwarded clock pad. Where both carry the same
+// characterized corners, each corner keeps its own early/late bounds and only
+// corners are combined: data late against clock early for setup, data early
+// against clock late for hold. Otherwise the independent envelopes are used,
+// which is never more optimistic. Routing to each register's clock ingress
+// stays on the existing min/max model; only pad-cell arcs correlate.
+RegisteredIoTiming TimingAnalyser::correlate_io_with_forwarder(const RegisteredIoTiming &data,
+                                                               const RegisteredIoTiming &forwarder, bool input,
+                                                               const CellInfo *cell)
+{
+    std::vector<std::pair<const TimingClockingInfo *, const TimingClockingInfo *>> pairs;
+    if (!data.corners.empty() && !forwarder.corners.empty()) {
+        if (data.corners.size() != forwarder.corners.size())
+            log_error("Registered IO corners at '%s' do not match its forwarded clock's.\n", cell->name.c_str(ctx));
+        for (const auto &corner : data.corners) {
+            auto found = std::find_if(forwarder.corners.begin(), forwarder.corners.end(),
+                                      [&](const auto &other) { return other.first == corner.first; });
+            if (found == forwarder.corners.end())
+                log_error("Registered IO corner '%s' at '%s' is missing from its forwarded clock.\n",
+                          corner.first.c_str(ctx), cell->name.c_str(ctx));
+            pairs.emplace_back(&corner.second, &found->second);
+        }
+        ++io_reference_corner_channels;
+    } else {
+        pairs.emplace_back(&data.clocking, &forwarder.clocking);
+        ++io_reference_envelope_channels;
+    }
+    RegisteredIoTiming result = data;
+    result.corners.clear();
+    bool first = true;
+    delay_t a = 0, b = 0;
+    for (const auto &pair : pairs) {
+        const auto &d = *pair.first;
+        const auto &c = pair.second->clockToQ;
+        delay_t x, y;
+        if (input) {
+            // Word arrives at the pad clock-late; capture setup/hold at the same corner.
+            x = d.setup.maxDelay() + c.maxDelay();
+            y = d.hold.maxDelay() - c.minDelay();
+            a = first ? x : std::max(a, x);
+            b = first ? y : std::max(b, y);
+        } else {
+            x = d.clockToQ.minDelay() - c.maxDelay();
+            y = d.clockToQ.maxDelay() - c.minDelay();
+            a = first ? x : std::min(a, x);
+            b = first ? y : std::max(b, y);
+        }
+        first = false;
+    }
+    if (input) {
+        result.clocking.setup = DelayPair(a);
+        result.clocking.hold = DelayPair(b);
+    } else {
+        result.clocking.clockToQ = DelayQuad(a, b);
+    }
+    return result;
+}
+
+// Fold the forwarder's routed clock ingress delay into -reference_pin
+// constraints: an input word launches later by it; an output's capture edge
+// arrives later by it.
+void TimingAnalyser::refresh_io_reference_delays()
+{
+    // Only ports constrained against a forwarded clock pad; set_route_delay
+    // calls this on every update, so unconstrained designs do no work here.
+    for (const auto &key : io_reference_ports) {
+        auto &io = ports.at(key).io_delay;
+        const DelayPair route = clock_route_delay(*io->reference_clock, io->reference_edge);
+        io->delay = io->input ? DelayPair(io->base.minDelay() + route.minDelay(), io->base.maxDelay() + route.maxDelay())
+                              : DelayPair(io->base.minDelay() - route.maxDelay(), io->base.maxDelay() - route.minDelay());
     }
 }
 
@@ -395,6 +514,10 @@ void TimingAnalyser::add_registered_io_boundary(CellInfo *cell, IdString pad, bo
         data.timing_port->connection = PortInfo{key.port, bridge.get(), data.type, key == sink ? sink_index : store_index<PortRef>{}};
         if (key == external) {
             data.io_delay = constraint;
+            if (constraint.reference_clock) {
+                io_reference_ports.push_back(key);
+                io_reference_clocks.insert(*constraint.reference_clock);
+            }
             data.timing_port->cls = input ? TMG_STARTPOINT : TMG_ENDPOINT;
             data.cell_arcs.emplace_back(input ? CellArc::STARTPOINT : CellArc::ENDPOINT, IdString(), DelayQuad{});
         } else {
@@ -439,6 +562,7 @@ void TimingAnalyser::get_route_delays()
             }
         }
     }
+    refresh_io_reference_delays();
 }
 
 void TimingAnalyser::set_route_delay(CellPortKey port, DelayPair value)
@@ -448,6 +572,7 @@ void TimingAnalyser::set_route_delay(CellPortKey port, DelayPair value)
     // A manual interval has no transition identity; conservatively use it for
     // either clock edge rather than retaining stale routed clock bounds.
     data.route_delay_quad = DelayQuad(value, value);
+    if (io_reference_clocks.count(port)) refresh_io_reference_delays();
 }
 
 DelayPair TimingAnalyser::clock_route_delay(CellPortKey clock, ClockEdge edge) const

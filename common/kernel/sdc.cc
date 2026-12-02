@@ -434,11 +434,23 @@ struct SDCParser
         bool minimum = false, maximum = false, falling = false, have_value = false;
         double delay = 0;
         NetInfo *clock = nullptr;
+        std::string reference;
         std::vector<SdcEntity> targets;
         for (size_t i = 1; i < arguments.size(); ++i) {
             const auto &arg = arguments[i];
             if (!arg.is_string) {
                 targets.insert(targets.end(), arg.list.begin(), arg.list.end());
+            } else if (arg.str == "-reference_pin") {
+                // The delay is relative to the clock as it leaves this output
+                // pad (a forwarded clock), not to the clock at the fabric.
+                if (!reference.empty() || ++i == arguments.size() || arguments[i].is_string ||
+                    arguments[i].list.size() != 1 || arguments[i].list[0].type != SdcEntity::ENTITY_PORT)
+                    log_error("IO delay -reference_pin requires exactly one [get_ports ...] output (line %d).\n",
+                              lineno);
+                reference = arguments[i].list[0].name.str(ctx);
+                if (arguments[i].list[0].get_port(ctx)->type != PORT_OUT)
+                    log_error("IO delay -reference_pin '%s' is not an output port (line %d).\n", reference.c_str(),
+                              lineno);
             } else if (arg.str == "-min") minimum = true;
             else if (arg.str == "-max") maximum = true;
             else if (arg.str == "-clock_fall") falling = true;
@@ -477,14 +489,20 @@ struct SDCParser
             auto *port = target.get_port(ctx);
             if ((input && port->type == PORT_OUT) || (!input && port->type == PORT_IN))
                 log_error("IO delay has wrong direction for port '%s' (line %d).\n", target.name.c_str(ctx), lineno);
+            if (target.name.str(ctx) == reference)
+                log_error("IO delay on '%s' cannot reference its own pad (line %d).\n", reference.c_str(), lineno);
             json11::Json::object row{{"port", target.name.str(ctx)}, {"input", input},
                                      {"clock", clock->name.str(ctx)}, {"fall", falling}};
+            if (!reference.empty()) row["reference"] = reference;
             size_t index = rows.size();
             for (size_t r = 0; r < rows.size(); ++r) {
                 if (rows[r]["port"].string_value() != target.name.str(ctx) || rows[r]["input"].bool_value() != input)
                     continue;
                 if (rows[r]["clock"].string_value() != clock->name.str(ctx) || rows[r]["fall"].bool_value() != falling)
                     log_error("Multiple clock/edge IO delays on one port require unsupported -add_delay semantics.\n");
+                if (rows[r]["reference"].string_value() != reference)
+                    log_error("IO delay -min and -max on '%s' must name the same -reference_pin (line %d).\n",
+                              target.name.c_str(ctx), lineno);
                 row = rows[r].object_items(); index = r; break;
             }
             if (minimum) row["min"] = delay;

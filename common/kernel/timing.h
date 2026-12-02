@@ -101,6 +101,9 @@ struct PrimitiveClockTiming
 struct TimingAnalyser
 {
   public:
+    // Registered IO channels timed against a -reference_pin forwarded clock:
+    // {combined corner by corner, combined by envelope}.
+    std::pair<int, int> io_reference_channels() const { return {io_reference_corner_channels, io_reference_envelope_channels}; }
     TimingAnalyser(Context *ctx);
 
     void setup(bool update_net_timings = false, bool update_histogram = false, bool update_crit_paths = false);
@@ -290,6 +293,13 @@ struct TimingAnalyser
             IdString clock;
             ClockEdge edge;
             DelayPair delay;
+            // With -reference_pin, the delay is relative to a forwarded clock
+            // pad: base is the constraint as written, and delay adds that
+            // forwarder's routed clock ingress delay once routes are known.
+            DelayPair base;
+            std::optional<CellPortKey> reference_clock;
+            ClockEdge reference_edge = RISING_EDGE;
+            bool input = false;
         };
         std::optional<IoDelay> io_delay;
         // Private timing graph aliases; never inserted into Context or routed.
@@ -339,6 +349,14 @@ struct TimingAnalyser
     PortInfo &port_info(const CellPortKey &key);
     TimingPortClass port_timing_class(const CellInfo *cell, IdString port, int &count) const;
     TimingClockingInfo port_clocking_info(const CellInfo *cell, IdString port, int index) const;
+    void refresh_io_reference_delays();
+    RegisteredIoTiming io_reference_forwarder(const std::string &reference, NetInfo *clock, ClockEdge edge,
+                                              IdString constrained);
+    RegisteredIoTiming correlate_io_with_forwarder(const RegisteredIoTiming &data, const RegisteredIoTiming &forwarder,
+                                                   bool input, const CellInfo *cell);
+    int io_reference_corner_channels = 0, io_reference_envelope_channels = 0;
+    std::vector<CellPortKey> io_reference_ports;
+    pool<CellPortKey> io_reference_clocks;
     void add_registered_io_boundary(CellInfo *cell, IdString pad, bool input, const RegisteredIoTiming &model,
                                     const PerPort::IoDelay &constraint);
     std::vector<std::unique_ptr<NetInfo>> timing_nets;
