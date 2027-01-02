@@ -1,6 +1,27 @@
 nextpnr -- a portable FPGA place and route tool
 ===============================================
 
+**This is [FES](https://github.com/fes-system/fes)'s fork of
+[YosysHQ/nextpnr](https://github.com/YosysHQ/nextpnr).** FES uses it, with its
+forks of [Yosys](https://github.com/DeanoC/yosys) and
+[Mistral](https://github.com/DeanoC/mistral), to build DE10-Nano (Cyclone V)
+cores without Quartus. The work is on `main`;
+[docs/mistral-fork.md](docs/mistral-fork.md) says how the branches work.
+
+What this fork adds to upstream:
+
+- **A GPU router** (`--router gpu`) for AMD (HIP), NVIDIA (CUDA) and Apple
+  (Metal), with a CPU version that gives the same result bit for bit. See
+  [docs/gpurouter.md](docs/gpurouter.md).
+- **A much fuller Cyclone V backend**: DSP blocks, M10K memories, PLLs, the HPS
+  (the chip's ARM side), SDRAM and I/O registers, global clocks and placement
+  regions.
+- **Timing sign-off for Cyclone V** with Mistral's analogue model, timing
+  repair, and SDC timing exceptions.
+- **FES slots**: a core can be placed and routed inside a fixed region of a
+  larger design.
+- Placement that spreads cells out where routing is congested.
+
 nextpnr aims to be a vendor neutral, timing driven, FOSS FPGA place and route
 tool.
 

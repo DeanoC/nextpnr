@@ -3,7 +3,7 @@
 ## FES PR workflow rules (read first)
 
 The shared rules for lanes/labels (`lane:lander`, `lane:deano`, `needs:design`), the merge gate, review budget, stacks, HIL, ops and hard rules live in the FES repo:
-https://github.com/DeanoC/fes/blob/main/AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops
+https://github.com/fes-system/fes/blob/main/AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops
 
 They apply to this repo too. No rebase, force-push or amend; never relax timing or seal checks; don't close PRs without Deano's OK.
 
